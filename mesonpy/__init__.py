@@ -669,11 +669,6 @@ def _validate_config_settings(config_settings: Dict[str, Any]) -> Dict[str, Any]
     def _string_or_strings(value: Any, name: str) -> List[str]:
         return [value] if isinstance(value, str) else list(value)
 
-    def _variant_names(value: Any, name: str) -> list[VariantProperty]:
-        if isinstance(value, str):
-            value = [value]
-        return [VariantProperty.from_str(x) for x in value]
-
     options = {
         'builddir': _string,
         'build-dir': _string,
@@ -682,10 +677,7 @@ def _validate_config_settings(config_settings: Dict[str, Any]) -> Dict[str, Any]
         'setup-args': _string_or_strings,
         'compile-args': _string_or_strings,
         'install-args': _string_or_strings,
-        'variant': _variant_names,
-        'variant-name': _variant_names,
         'variant-label': _string,
-        'null-variant': _empty_or_bool,
     }
     assert all(f'{name}-args' in options for name in _MESON_ARGS_KEYS)
 
@@ -711,13 +703,6 @@ def _validate_config_settings(config_settings: Dict[str, Any]) -> Dict[str, Any]
         if alt in config:
             config[key] = config[alt]
 
-    # Variant-related setting checks.
-    if 'null-variant' in config:
-        if 'variant' in config or 'variant-name' in config:
-            raise ConfigError('Option "null-variant" is mutually exclusive with "variant" and "variant-name"')
-        if 'variant-label' in config:
-            raise ConfigError('Option "null-variant" is mutually exclusive with "variant-label"')
-
     return config
 
 
@@ -730,7 +715,6 @@ class Project():
         build_dir: Path,
         meson_args: Optional[MesonArgs] = None,
         editable_verbose: bool = False,
-        variant_desc: VariantDescription | None = None,
         variant_label: str | None = None,
     ) -> None:
         self._source_dir = pathlib.Path(source_dir).absolute()
@@ -892,35 +876,42 @@ class Project():
         # variants
         self._variant = None
         self._variant_pyproject_toml = None
-        if variant_desc is not None:
+        if self._variant_label is not None:
             self._variant_pyproject_toml = VariantPyProjectToml(pyproject)
-            self._variant = variant_desc
+            self._variant = self._variant_pyproject_toml.get_variant_desc(self._variant_label)
+            if self._variant is None:
+                raise ConfigError(
+                    f'Variant label "{self._variant_label}" not found in pyproject.toml'
+                )
+
             vdesc_valid = validate_variant(self._variant, self._variant_pyproject_toml)
             if vdesc_valid.multi_value_violations:
-                invalid_str = ", ".join(
+                invalid_str = ', '.join(
                     x.to_str() for x in vdesc_valid.multi_value_violations
                 )
                 raise ConfigError(
-                    "The following variant features specify multiple values "
-                    f"while only one is allowed: {invalid_str}"
+                    'The following variant features specify multiple values '
+                    f'while only one is allowed: {invalid_str}'
                 )
             if vdesc_valid.invalid_properties:
-                invalid_str = ", ".join(
+                invalid_str = ', '.join(
                     x.to_str() for x in vdesc_valid.invalid_properties
                 )
                 raise ConfigError(
-                    "The following variant properties are invalid according to the "
-                    f"plugins: {invalid_str}"
+                    'The following variant properties are invalid according to the '
+                    f'plugins: {invalid_str}'
                 )
             if vdesc_valid.unknown_properties:
-                unknown_str = ", ".join(
+                unknown_str = ', '.join(
                     x.to_str() for x in vdesc_valid.unknown_properties
                 )
                 raise ConfigError(
-                    "The following variant properties use namespaces that are not "
-                    f"provided by any installed plugin: {unknown_str}"
+                    'The following variant properties use namespaces that are not '
+                    f'provided by any installed plugin: {unknown_str}'
                 )
             assert vdesc_valid.is_valid()
+
+            self._meson_args['setup'].append(f'-Dvariant={[x.to_str() for x in self._variant.properties]!r}')
 
         # run meson setup
         self._configure(reconfigure=reconfigure)
@@ -1250,34 +1241,26 @@ def _project(config_settings: Optional[Dict[Any, Any]] = None) -> Iterator[Proje
     source_dir = os.path.curdir
     build_dir = settings.get('build-dir')
     editable_verbose = settings.get('editable-verbose')
-    variants = settings.get('variant', [])
-    variant_names = settings.get('variant-name', []) + variants
-    null_variant = settings.get('null-variant', False)
     variant_label = settings.get('variant-label', None)
-
-    if variants:
-        meson_args.setdefault('setup', [])
-        meson_args['setup'].append(f'-Dvariant={[x.to_str() for x in variants]!r}')
-
-    variant_desc: VariantDescription | None = None
-    if variant_names:
-        variant_desc = VariantDescription(variant_names, label=variant_label)
-    elif null_variant:
-        variant_desc = VariantDescription([])
 
     with contextlib.ExitStack() as ctx:
         if build_dir is None:
             build_dir = ctx.enter_context(tempfile.TemporaryDirectory(prefix='.mesonpy-', dir=source_dir))
-        yield Project(source_dir, build_dir, meson_args, editable_verbose, variant_desc, variant_label)
+        yield Project(source_dir, build_dir, meson_args, editable_verbose, variant_label)
 
 
 def get_variant_requires(config_settings: Optional[Dict[Any, Any]] = None) -> set[str]:
     settings = _validate_config_settings(config_settings or {})
-    variant_names = settings.get('variant', []) + settings.get('variant-name', [])
+    variant_label = settings.get('variant-label', None)
 
-    if variant_names:
+    if variant_label is not None:
         pyproject = VariantPyProjectToml.from_path(pathlib.Path('pyproject.toml'))
-        namespaces = set(vprop.namespace for vprop in variant_names)
+        variant = pyproject.get_variant_desc(variant_label)
+        if variant is None:
+            raise ConfigError(
+                f'Variant label "{variant_label}" not found in pyproject.toml'
+            )
+        namespaces = set(vprop.namespace for vprop in variant.properties)
         try:
             return pyproject.get_provider_requires(namespaces)
         except KeyError as key_error:
