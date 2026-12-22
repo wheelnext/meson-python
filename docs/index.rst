@@ -55,7 +55,8 @@ can be overridden and extended using the standard package metadata format in the
    version = '1.0.0'
    description = 'Example package using the meson-python build backend'
    readme = 'README.rst'
-   license = {file = 'LICENSE.txt'}
+   license = 'MIT'
+   license-files = ['LICENSE.txt']
    authors = [
      {name = 'Au Thor', email = 'author@example.com'},
    ]
@@ -83,6 +84,7 @@ the use of ``meson-python`` and Meson for Python packaging.
    how-to-guides/meson-args
    how-to-guides/debug-builds
    how-to-guides/shared-libraries
+   how-to-guides/limited-api
    reference/limitations
    projects-using-meson-python
 
