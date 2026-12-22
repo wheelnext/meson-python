@@ -724,7 +724,7 @@ class Project():
                  build_dir: Path,
                  meson_args: Optional[MesonArgs] = None,
                  editable_verbose: Optional[bool] = None,
-                 variant_label: Optional[str]) -> None:
+                 variant_label: Optional[str] = None) -> None:
 
         self._source_dir = pathlib.Path(source_dir).absolute()
         self._build_dir = pathlib.Path(build_dir).absolute()
